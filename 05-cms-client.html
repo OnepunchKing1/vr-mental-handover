@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>05 · CMS 클라이언트 — VR_Mental 인수인계서</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand">VR_Mental 인수인계서<small>법무부 재소자 VR 심리치료 시스템</small></div>
+  <div class="nav-group">
+    <div class="gl">시작</div>
+    <a class="nav" href="index.html"><span class="n">★</span> 표지 · 한눈에 보기</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 1 · 큰 그림</div>
+    <a class="nav" href="01-overview.html"><span class="n">01</span> 시스템 개요</a>
+    <a class="nav" href="02-architecture.html"><span class="n">02</span> 시스템 아키텍처</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 2 · 구성요소</div>
+    <a class="nav" href="03-protocol.html"><span class="n">03</span> 네트워크 프로토콜</a>
+    <a class="nav" href="04-vr-client.html"><span class="n">04</span> VR 클라이언트</a>
+    <a class="nav active" href="05-cms-client.html"><span class="n">05</span> CMS 클라이언트</a>
+    <a class="nav" href="06-server.html"><span class="n">06</span> 중앙 서버 &amp; DB</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 3 · 흐름 &amp; 운영</div>
+    <a class="nav" href="07-flow.html"><span class="n">07</span> 데이터 흐름 (E2E)</a>
+    <a class="nav" href="08-build-run.html"><span class="n">08</span> 빌드 · 실행 · 체크리스트</a>
+  </div>
+</aside>
+
+<main class="main">
+  <div class="kicker">PART 2 · 05 · <span class="tag cms">MojCmsClient</span></div>
+  <h1>CMS 클라이언트</h1>
+  <p class="lead">치료사/관리자용 세션 제어·모니터링·재소자 관리 콘솔. <span class="path">vrpsychotherapy/MojCmsClient</span></p>
+
+  <h2>5.1 UGameManager — 중앙 허브</h2>
+  <p>CMS의 거의 모든 기능이 <code>UGameManager</code>(GameInstance, <span class="path">GameManager.h:72</span>)를 거칩니다. 역할 4가지:</p>
+  <div class="grid c2">
+    <div class="card"><b>① 서버 송신 (Send_*)</b><br>로그인/재소자 CRUD/검사/회기/콘텐츠 제어</div>
+    <div class="card"><b>② 수신 콜백 (Fuc_Recv*)</b><br>ProcessThread가 호출 → UI 델리게이트 재Broadcast</div>
+    <div class="card"><b>③ 델리게이트 허브</b><br>UI 위젯이 구독해 자동 갱신</div>
+    <div class="card"><b>④ 데이터 캐시</b><br>StudentRows(재소자), LogItems(로그)</div>
+  </div>
+
+  <h3>주요 송신 함수</h3>
+  <table>
+    <tr><th>기능</th><th>함수</th></tr>
+    <tr><td>로그인</td><td>Send_LoginCheckPW / Send_ChangePW / Send_InmateLogin</td></tr>
+    <tr><td>재소자 CRUD</td><td>Send_StudentRegister / Send_StudentUpdate / Send_StudentDelete</td></tr>
+    <tr><td>콘텐츠/세션 제어</td><td>Send_CmsControllerStart/Play/Stop · Send_SessionPause/Resume/Stop · Send_SectionMove</td></tr>
+    <tr><td>검사/평가</td><td>Send_PreTestUpdate · Send_PostTestUpdate · Send_SatisfactionUpdate · Send_ConsentAgreed (+ 마약용 *DrugUpdate)</td></tr>
+    <tr><td>회기 데이터</td><td>Send_SessionNoteUpdate · Send_SessionHeartRateSchedule · Send_SessionHeartRateLogOnce</td></tr>
+  </table>
+  <p class="muted">마약 범죄유형은 사전/사후검사 문항이 8개(Pre1~8/Post1~8) → <code>*DrugUpdate</code> 별도 함수.</p>
+
+  <h3>재소자 데이터 관리</h3>
+  <p>두 경로 공존: <code>UGameManager::StudentRows</code> + <code>UStudentDataSubsystem</code>(GameInstanceSubsystem, UPSERT/FindByID).</p>
+  <div class="callout warn"><b>주의:</b> 재소자 캐시가 GameManager와 Subsystem 두 곳에 존재 → 단일 진실원천(SoT)이 어느 쪽인지 코드 흐름 확인 필요(확인필요).</div>
+
+  <h2>5.2 심박(Heart Rate) UDP — AHrUDPManager</h2>
+  <p>웨어러블 워치의 실시간 심박을 <b>서버와 무관한 별도 UDP 채널</b>로 받습니다. (<span class="path">Source/MojCmsClient/UDP/HrUDPManager.*</span>)</p>
+  <table>
+    <tr><th>설정</th><th>기본값</th><th>용도</th></tr>
+    <tr><td>WatchIP</td><td>[WATCH_IP]</td><td>워치 주소(명령 송신 대상)</td></tr>
+    <tr><td>ListenPort</td><td>7779 (UDP)</td><td>심박 수신</td></tr>
+    <tr><td>WatchPort</td><td>7788 (UDP)</td><td>워치로 명령(start/stop)</td></tr>
+  </table>
+  <pre class="diagram">워치 ──UDP(JSON)──► AHrUDPManager(7779)
+   {"type":"hr","bpm":72,"ts":...}   │ ParseHeartRateJson (type=="hr"만)
+                                     ▼ AsyncTask(GameThread)
+            OnHeartRateReceived.Broadcast(BPM, Timestamp)
+                 ├─► UGameManager::Fuc_RecvHeartRate
+                 └─► StudentSessionMonitorWidget → HeartRateGraph(최근 30점)</pre>
+  <p class="muted">EndPlay/Background 진입 시 워치에 "stop" 전송 + 리시버 정지. (BeginPlay의 "start"는 주석 처리 — 확인필요)</p>
+
+  <h2>5.3 위젯 카탈로그 (35+)</h2>
+  <p>시각 구성은 <span class="path">Content/Dev/Widget/UI/</span>의 BP 위젯에 있습니다.</p>
+  <table>
+    <tr><th>그룹</th><th>주요 위젯</th></tr>
+    <tr><td>로그인/네비</td><td>MainWidget(루트, WidgetSwitcher), StartLoginWidget(PIN), ManagerWidget, InmateWidget</td></tr>
+    <tr><td>재소자 관리</td><td>StudentManageWidget, StudentListWidget, StudentRowWidget, StudentEditWidget, StudentDetailWidget, StudentDashboardWidget</td></tr>
+    <tr><td><b>세션 모니터링</b></td><td><b>StudentSessionMonitorWidget</b>(허브), HeartRateGraphWidget(Slate 드로잉), HeartRateRowWidget, SessionNoteRowWidget, MovieControlWidget</td></tr>
+    <tr><td>평가/동의</td><td>consentWidget, SurveyPageWidget(거의 빈 클래스·확인필요), SurveyQuestionRowWidget</td></tr>
+    <tr><td>진행/로그</td><td>ProcessInmateWidget, InmatePlayRoundWidget, InmateInfoCheckWidget, InmateProgramLogWidget, LogListWidget/LogRowWidget</td></tr>
+    <tr><td>유틸</td><td>BackSpace, CategoryCircle, ColumnNameText, ValueText, DataLoadText, DeviceSettingGuide, Search, SwitchButton</td></tr>
+  </table>
+
+  <h3>StudentSessionMonitorWidget (모니터링 허브)</h3>
+  <ul class="clean">
+    <li>재소자 검색/로드(LoadStudentById) + 기본정보 + 상태카드(동의/사전/사후/만족도)</li>
+    <li>5회기 탭 + 영상 구간이동(MovieNum1~5) 버튼</li>
+    <li>콘텐츠 제어(실행/일시정지/재시작/정지) → Send_CmsController* / Send_Session*</li>
+    <li>심박 그래프(최근 30포인트) + 회기 일정/특이사항 입력</li>
+    <li>상태머신 <code>ESessionRunState</code>: Idle / Running / Paused / Finished</li>
+  </ul>
+
+  <h2>5.4 데이터 모델 — FStudentRowData</h2>
+  <p><span class="path">StudentRowWidget.h:58</span> — 재소자 1명의 종합 레코드.</p>
+  <table>
+    <tr><th>그룹</th><th>필드</th></tr>
+    <tr><td>개인정보</td><td>Name, ID(수용번호), Birth, CrimeType</td></tr>
+    <tr><td>교육정보</td><td>EduCourse, EduPeriod, VrType, VrSession, Start, End, Fin, Manager, Register/UpdateDate</td></tr>
+    <tr><td>평가</td><td>Consent_Test, Pre_Test, Post_Test, Satisfaction, AVConcentration</td></tr>
+    <tr><td>검사점수</td><td>Pre1~4(+마약 Pre5~8), Post1~4(+마약 Post5~8)</td></tr>
+    <tr><td>회기</td><td>SessionNotes[], SessionHeartRateSchedules[], bAllSessionsCompleted</td></tr>
+  </table>
+  <p class="muted">관련: <code>FHeartRateLog{Bpm, TimestampMs, ServerMark}</code> · <code>FSessionNoteRow{SessionIndex, Score, Note}</code> · <code>FSessionHeartRateLogs{SessionIndex, Logs[]}</code></p>
+
+  <div class="pager">
+    <a href="04-vr-client.html"><div class="dir">← 이전</div><div class="t">04 · VR 클라이언트</div></a>
+    <a class="next" href="06-server.html"><div class="dir">다음 →</div><div class="t">06 · 중앙 서버 &amp; DB</div></a>
+  </div>
+</main>
+</body>
+</html>

@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>02 · 시스템 아키텍처 — VR_Mental 인수인계서</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand">VR_Mental 인수인계서<small>법무부 재소자 VR 심리치료 시스템</small></div>
+  <div class="nav-group">
+    <div class="gl">시작</div>
+    <a class="nav" href="index.html"><span class="n">★</span> 표지 · 한눈에 보기</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 1 · 큰 그림</div>
+    <a class="nav" href="01-overview.html"><span class="n">01</span> 시스템 개요</a>
+    <a class="nav active" href="02-architecture.html"><span class="n">02</span> 시스템 아키텍처</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 2 · 구성요소</div>
+    <a class="nav" href="03-protocol.html"><span class="n">03</span> 네트워크 프로토콜</a>
+    <a class="nav" href="04-vr-client.html"><span class="n">04</span> VR 클라이언트</a>
+    <a class="nav" href="05-cms-client.html"><span class="n">05</span> CMS 클라이언트</a>
+    <a class="nav" href="06-server.html"><span class="n">06</span> 중앙 서버 &amp; DB</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 3 · 흐름 &amp; 운영</div>
+    <a class="nav" href="07-flow.html"><span class="n">07</span> 데이터 흐름 (E2E)</a>
+    <a class="nav" href="08-build-run.html"><span class="n">08</span> 빌드 · 실행 · 체크리스트</a>
+  </div>
+</aside>
+
+<main class="main">
+  <div class="kicker">PART 1 · 02</div>
+  <h1>시스템 아키텍처</h1>
+  <p class="lead">3개 프로젝트가 어떻게 맞물리고, 클라이언트 내부는 어떤 패턴으로 구성되는가.</p>
+
+  <h2>2.1 3-티어 구조</h2>
+  <pre class="diagram">
+┌─ TIER 1 · 클라이언트 ───────────────────────────────────────────┐
+│  ┌────────────────────────────┐  ┌────────────────────────────┐ │
+│  │ MojMovieClient (VR, UE5.4) │  │ MojCmsClient (CMS, UE5.4)  │ │
+│  │  GameManager(GameInst.)    │  │  UGameManager(GameInst.)   │ │
+│  │  DefaultGameMode (허브)    │  │  StudentDataSubsystem      │ │
+│  │  StepManager / StepActor   │  │  HrUDPManager (UDP 심박)   │ │
+│  │  Movie/Sound/Widget Mgr    │  │  35+ WidgetActor (UMG)     │ │
+│  │  Recv/Send/ProcessThread   │  │  Recv/Send/ProcessThread   │ │
+│  └─────────────┬──────────────┘  └─────────────┬──────────────┘ │
+└────────────────┼───────────────────────────────┼───────────────┘
+                 │ TCP 9000                       │ TCP 9000
+                 ▼                                ▼
+┌─ TIER 2 · 서버 (MojServer, C++/WinSock2) ───────────────────────┐
+│  main() → listen(9000) → accept → ProcessClient 스레드(연결당)  │
+│  Player_Socket(Main/Sub/Flag/Buffer) 파싱 → switch 라우팅        │
+│  · 비즈니스 로직 (재소자/치료/프로그램/로그/대시보드)           │
+│  · CMS_Controller(0x99) → VR 클라이언트로 메시지 포워딩          │
+└────────────────────────────┬────────────────────────────────────┘
+                             │ libmysql (3306)
+                             ▼
+┌─ TIER 3 · 데이터 (MySQL 8.0 · [DB_NAME]) ─────────────────────┐
+│  inmate · treatmentprograss · programprogress                   │
+│  treatmentprogram · code · logdata                              │
+└─────────────────────────────────────────────────────────────────┘
+  </pre>
+  <div class="callout info">CMS가 보낸 제어 명령(<code>0x99</code>)은 서버가 <b>VR 클라이언트로 포워딩</b>합니다. VR이 보낸 진행/심박/시선 데이터는 서버가 받아 DB에 기록하거나 CMS로 전달합니다.</div>
+
+  <h2>2.2 클라이언트 공통 네트워크 패턴</h2>
+  <p>두 UE 클라이언트는 <b>거의 동일한 소켓 통신 구조</b>를 공유합니다 (<span class="path">Source/.../Server/</span>). 3개의 워커 스레드 + 2개의 MPSC 큐 + 싱글톤 소켓 매니저입니다.</p>
+  <pre class="diagram">
+   GameThread ──► SendThread ──TCP──► 서버
+   (게임)         (FRunnable)
+                     ▲ DeQueue
+                  SendDataBox  (TQueue&lt;PACKET&gt; 싱글톤 · MPSC)
+
+   서버 ──TCP──► RecvThread ──Enqueue──► RecvDataBox (TQueue&lt;PACKET*&gt;)
+                 (FRunnable)                  │ DeQueue
+                                         ProcessThread  Main/Sub 해석
+                                         (FRunnable)    └─► 델리게이트 Broadcast
+                                                              │ AsyncTask(GameThread)
+                                                              ▼
+                                              GameManager / Manager / Widget
+  </pre>
+  <ul class="clean">
+    <li>워커 스레드가 송신/수신/처리를 분리 → 게임 스레드를 블로킹하지 않음</li>
+    <li>스레드 간 통신은 MPSC 큐(<code>SendDataBox</code> / <code>RecvDataBox</code>, 싱글톤)</li>
+    <li><code>ProcessThread</code>가 <code>AsyncTask(GameThread)</code>로 마샬링 → UObject/위젯 안전 접근</li>
+    <li>초기화 순서: <code>SocketManager::Init(IP)</code> → 3스레드 <code>MakeThread()</code> → 델리게이트 바인딩 → <code>Send_DeviceType()</code></li>
+  </ul>
+
+  <h2>2.3 VR 클라이언트 내부 (매니저 계층)</h2>
+  <pre class="diagram">
+ADefaultGameMode (월드 허브 · 모든 매니저 참조)
+  │  Call_* 메서드로 각 매니저 함수 호출 중개
+  ├─ ASoundManager     나레이션 / BGM
+  ├─ AMovieManager     영상 재생 / 씬 변경
+  ├─ AWidgetManager    UMG UI (MainWidget) 제어
+  └─ AStepManager[]    훈련 단계 진행
+        └─ stepActors[] : AStepActor 배열 (순차 실행)
+
+UGameManager (GameInstance) : 서버연결 · 데이터테이블 · CMS수신 콜백
+  </pre>
+  <p>모든 매니저는 <code>ADefaultManager</code>를 상속하며, 실제 동작 본체 상당수는 <b>블루프린트의 <code>*_Implementation</code></b>에 있습니다. → <a href="04-vr-client.html">04 · VR 클라이언트</a></p>
+
+  <h2>2.4 CMS 클라이언트 내부</h2>
+  <pre class="diagram">
+UGameManager (GameInstance)
+  │  Send_* (서버 송신) / Fuc_Recv* (수신 콜백) / 델리게이트 허브
+  ├─ UStudentDataSubsystem : 재소자 데이터 전역 싱글톤(UPSERT)
+  ├─ AHrUDPManager         : 웨어러블 심박 UDP 수신 → OnHeartRateReceived
+  └─ WidgetActor/ (35+)    : 로그인/재소자관리/세션모니터링/심박그래프/설문
+  </pre>
+  <p>→ <a href="05-cms-client.html">05 · CMS 클라이언트</a></p>
+
+  <h2>2.5 주요 디자인 패턴</h2>
+  <table>
+    <tr><th>패턴</th><th>사용처</th></tr>
+    <tr><td>Singleton</td><td>SocketManager, Send/Recv/ProcessThread, Send/RecvDataBox (양 클라이언트)</td></tr>
+    <tr><td>Producer-Consumer</td><td>SendDataBox / RecvDataBox (MPSC TQueue)</td></tr>
+    <tr><td>Observer (델리게이트)</td><td>UGameManager의 FRecv* 멀티캐스트 → UI/매니저 구독</td></tr>
+    <tr><td>Data-Driven Actor</td><td>VR의 AStepActor 계층 (데이터=C++, 로직=BP)</td></tr>
+    <tr><td>Subsystem</td><td>CMS의 UStudentDataSubsystem</td></tr>
+    <tr><td>Thread-Per-Connection</td><td>서버 ProcessClient</td></tr>
+  </table>
+
+  <div class="pager">
+    <a href="01-overview.html"><div class="dir">← 이전</div><div class="t">01 · 시스템 개요</div></a>
+    <a class="next" href="03-protocol.html"><div class="dir">다음 →</div><div class="t">03 · 네트워크 프로토콜</div></a>
+  </div>
+</main>
+</body>
+</html>

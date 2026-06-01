@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>04 · VR 클라이언트 — VR_Mental 인수인계서</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand">VR_Mental 인수인계서<small>법무부 재소자 VR 심리치료 시스템</small></div>
+  <div class="nav-group">
+    <div class="gl">시작</div>
+    <a class="nav" href="index.html"><span class="n">★</span> 표지 · 한눈에 보기</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 1 · 큰 그림</div>
+    <a class="nav" href="01-overview.html"><span class="n">01</span> 시스템 개요</a>
+    <a class="nav" href="02-architecture.html"><span class="n">02</span> 시스템 아키텍처</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 2 · 구성요소</div>
+    <a class="nav" href="03-protocol.html"><span class="n">03</span> 네트워크 프로토콜</a>
+    <a class="nav active" href="04-vr-client.html"><span class="n">04</span> VR 클라이언트</a>
+    <a class="nav" href="05-cms-client.html"><span class="n">05</span> CMS 클라이언트</a>
+    <a class="nav" href="06-server.html"><span class="n">06</span> 중앙 서버 &amp; DB</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 3 · 흐름 &amp; 운영</div>
+    <a class="nav" href="07-flow.html"><span class="n">07</span> 데이터 흐름 (E2E)</a>
+    <a class="nav" href="08-build-run.html"><span class="n">08</span> 빌드 · 실행 · 체크리스트</a>
+  </div>
+</aside>
+
+<main class="main">
+  <div class="kicker">PART 2 · 04 · <span class="tag vr">MojMovieClient</span></div>
+  <h1>VR 클라이언트</h1>
+  <p class="lead">재소자가 헤드셋으로 쓰는 단계(Step) 기반 영상훈련 클라이언트. <span class="path">MOJ/SexualViolence/MojMovieClient</span></p>
+
+  <h2>4.1 매니저 계층</h2>
+  <p><code>ADefaultGameMode</code>가 허브, 그 아래 역할별 매니저가 매달립니다. 매니저는 모두 <code>ADefaultManager</code>를 상속하고, <code>GameMode.Call_X → Manager.CallX → 가상함수(BP구현)</code> 형태로 호출이 중개됩니다.</p>
+  <table>
+    <tr><th>클래스</th><th>역할</th><th>대표 멤버/함수</th></tr>
+    <tr><td><code>UGameManager</code> (GameInstance)</td><td>서버연결·데이터테이블·CMS수신</td><td>Init(:52), FileLoadIP, Get(Sound/NaText/Texture), Fuc_RecvCms*</td></tr>
+    <tr><td><code>ADefaultGameMode</code></td><td>매니저 허브, NationType 보관</td><td>Set*Manager, GetCurrentStepManager, Call_*</td></tr>
+    <tr><td><code>AStepManager</code></td><td>훈련 단계 진행</td><td>stepActors[], StepCount, NextStep/Skip/Rewind</td></tr>
+    <tr><td><code>AMovieManager</code></td><td>영상 재생/씬 변경</td><td>SetMoviePlay/Pause, SetChangeMovieScene</td></tr>
+    <tr><td><code>ASoundManager</code></td><td>나레이션/BGM</td><td>PlayNarrationByID, NarrationFadeOut</td></tr>
+    <tr><td><code>AWidgetManager</code></td><td>UMG UI 제어</td><td>SetNarrText, InmateSelectButton, SetIconType</td></tr>
+  </table>
+
+  <h2>4.2 StepActor 시스템 (★ 핵심 아키텍처)</h2>
+  <div class="callout info">한 회기 = <b><code>AStepActor</code> 여러 개를 순서대로 실행</b>하는 것. 각 StepActor는 "무엇을 보여줄지"를 <b>데이터로 정의</b>하고, 실제 동작은 <b>블루프린트 <code>MyStep_Implementation</code></b>에 작성됩니다. (데이터 주도형 + BP 로직)</div>
+  <pre>class AStepActor : public AActor {
+    AStepManager* stepManager;
+    void MyStep(AStepManager*);     // 이 스텝 실행 (BlueprintNativeEvent)
+    void ReplayStep(FSelectButton); // 선택 재시행
+    void SkipStep(); void RewindStep(); void ResetSkip();
+    void ReturnStep(); void MyStepPause(bool);
+    virtual void CMS_Start/Stop(); virtual void CmsSectionMovement();
+};</pre>
+
+  <h3>실행 엔진 — AStepManager (StepManager.cpp)</h3>
+  <table>
+    <tr><th>함수</th><th>동작</th><th>위치</th></tr>
+    <tr><td><code>StepStart()</code></td><td><code>stepActors[StepCount++]-&gt;MyStep(this)</code></td><td class="path">:19</td></tr>
+    <tr><td><code>NextStep()</code></td><td>!IsGameEnd면 StepStart()</td><td class="path">:62</td></tr>
+    <tr><td><code>MyStepSectionMovement(num)</code></td><td><code>StepCount = SectionMovementStepCount[num]</code> 후 NextStep (구간 점프)</td><td class="path">:123</td></tr>
+    <tr><td><code>CheckStepCount()</code></td><td><code>StepCount != stepActors.Num()</code> (끝 도달 여부)</td><td class="path">:135</td></tr>
+    <tr><td><code>Init()</code></td><td>CMS 델리게이트 바인딩 + 모든 stepActors[i]-&gt;Init</td><td class="path">:29</td></tr>
+  </table>
+
+  <h3>StepActor 종류</h3>
+  <div class="grid c3">
+    <div class="card"><b>DataActor</b><br><span class="muted">화면에 무엇을 보여줄지</span>
+      <ul class="clean">
+        <li>TextActor / AnswerTextActor</li>
+        <li>SelectButton_MovieActor</li>
+        <li>MultSelectTextActor</li>
+        <li>FeedBackText/Sound/QuizActor</li>
+        <li>TotalFeedBack* / StopTraningActor</li>
+      </ul>
+    </div>
+    <div class="card"><b>FunctionActor</b><br><span class="muted">기능 수행</span>
+      <ul class="clean">
+        <li>MoviePlayerActor</li>
+        <li>MediaChangeActor</li>
+        <li>MovieDelayActor</li>
+        <li>WidgetSwitch/VisibleActor</li>
+        <li>StartIconType</li>
+      </ul>
+    </div>
+    <div class="card"><b>NetActor</b><br><span class="muted">네트워크 트리거</span>
+      <ul class="clean">
+        <li>NextRoundActor<br>(라운드 종료 → 서버 통지)</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>선택지 데이터 — FSelectButton</h3>
+  <pre>struct FSelectButton {
+    FString buttonText;          // 버튼 텍스트
+    FString feedBackText;        // 피드백 텍스트
+    FString feedBackSound;       // 피드백 음성 ID
+    MovieSceneType movieType;    // 피드백 영상 씬(SceneType1~90)
+    SelectButtonType buttonType; // Normal/DoNot/WrongNarr/Positive/Negative/FeedBack
+    FEmojiType emojiType;        // 감정 이모지 (약 42종)
+};</pre>
+
+  <h2>4.3 네트워크 — CMS 수신 콜백</h2>
+  <table>
+    <tr><th>콜백</th><th>처리</th><th>위치</th></tr>
+    <tr><td><code>Fuc_RecvCmsControllerStart</code></td><td>재소자#범죄유형#VR유형#회차 → 레벨명 조립 → Broadcast(BP가 레벨 오픈)</td><td class="path">:342</td></tr>
+    <tr><td><code>Fuc_RecvCmsControllerPlay/Pause</code></td><td>StepManager 재개/일시정지 델리게이트</td><td class="path">:387/401</td></tr>
+    <tr><td><code>Fuc_RecvCmsControllerStop</code></td><td><code>OpenLevel(tutoLevel)</code> 튜토리얼 복귀</td><td class="path">:394</td></tr>
+    <tr><td><code>Fuc_RecvCmsMovieNum</code></td><td>영상 씬 변경 Broadcast</td><td class="path">:408</td></tr>
+  </table>
+  <h3>레벨명 조립 규칙 (:342)</h3>
+  <pre class="diagram">범죄유형: 성폭력→Sexual_ / 가정폭력→Homy_ / 아동학대→Child_ / 스토킹→Stoking_ / 마약→Drug_
+VR유형  : B→Two_ / C→Three_ / D→Four_ / E→Five_ / F→Six_   (A는 접미어 없음)
+결과 예 : "LV_" + "Sexual_" + "Two_" + "Round3"  →  LV_Sexual_Two_Round3</pre>
+  <div class="callout warn"><b>주의:</b> 레벨 에셋 이름이 이 규칙과 정확히 일치해야 CMS Start 시 올바른 레벨이 로드됩니다.</div>
+
+  <h2>4.4 데이터 테이블 (Content/DEV/Table/)</h2>
+  <table>
+    <tr><th>프로퍼티</th><th>구조체</th><th>키</th><th>용도</th></tr>
+    <tr><td>InsideNaTextData</td><td>FMTNATEXTTable</td><td>TextID</td><td>상황별 나레이션 텍스트</td></tr>
+    <tr><td>InsideNtTextData</td><td>FMTNAMETAGTEXTTable</td><td>TextID</td><td>일반/네임태그 텍스트</td></tr>
+    <tr><td>InsideSoundData</td><td>FMTSoundTable</td><td>SoundID</td><td>나레이션 음성</td></tr>
+    <tr><td>InsideTextureData</td><td>FMTTextureTable</td><td>Alias</td><td>UI 텍스처</td></tr>
+  </table>
+  <p class="muted">조회 규칙: ID 앞 2글자를 잘라(<code>RightChop(2)</code>) 숫자 인덱스로 변환 → 배열 접근. 초과 시 ID 문자열 일치 검색으로 폴백 (<span class="path">GameManager.cpp:158~317</span>).</p>
+
+  <div class="callout danger"><b>⚠️ 인수자 필독</b><br>이 프로젝트의 핵심 로직은 <b>블루프린트</b>에 있습니다. <code>AStepActor</code>/매니저의 C++ 헤더는 데이터·골격만 정의하고, <code>*_Implementation</code>은 <span class="path">Content/DEV/BP/</span>의 BP에 구현되어 있습니다. C++만 읽고 동작을 단정하지 마세요.</div>
+
+  <div class="pager">
+    <a href="03-protocol.html"><div class="dir">← 이전</div><div class="t">03 · 네트워크 프로토콜</div></a>
+    <a class="next" href="05-cms-client.html"><div class="dir">다음 →</div><div class="t">05 · CMS 클라이언트</div></a>
+  </div>
+</main>
+</body>
+</html>

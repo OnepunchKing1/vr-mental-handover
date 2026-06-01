@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>03 · 네트워크 프로토콜 — VR_Mental 인수인계서</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand">VR_Mental 인수인계서<small>법무부 재소자 VR 심리치료 시스템</small></div>
+  <div class="nav-group">
+    <div class="gl">시작</div>
+    <a class="nav" href="index.html"><span class="n">★</span> 표지 · 한눈에 보기</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 1 · 큰 그림</div>
+    <a class="nav" href="01-overview.html"><span class="n">01</span> 시스템 개요</a>
+    <a class="nav" href="02-architecture.html"><span class="n">02</span> 시스템 아키텍처</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 2 · 구성요소</div>
+    <a class="nav active" href="03-protocol.html"><span class="n">03</span> 네트워크 프로토콜</a>
+    <a class="nav" href="04-vr-client.html"><span class="n">04</span> VR 클라이언트</a>
+    <a class="nav" href="05-cms-client.html"><span class="n">05</span> CMS 클라이언트</a>
+    <a class="nav" href="06-server.html"><span class="n">06</span> 중앙 서버 &amp; DB</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 3 · 흐름 &amp; 운영</div>
+    <a class="nav" href="07-flow.html"><span class="n">07</span> 데이터 흐름 (E2E)</a>
+    <a class="nav" href="08-build-run.html"><span class="n">08</span> 빌드 · 실행 · 체크리스트</a>
+  </div>
+</aside>
+
+<main class="main">
+  <div class="kicker">PART 2 · 03</div>
+  <h1>네트워크 프로토콜 (공통)</h1>
+  <p class="lead">3개 프로젝트가 공유하는 통신 규약. 정의는 서버 <span class="path">DataPacket.h</span> 와 각 클라이언트 <span class="path">Protocols.h</span>.</p>
+
+  <h2>3.1 패킷 구조</h2>
+  <p>세 프로젝트 모두 동일한 고정 크기 구조체를 사용합니다 (클라이언트 <code>PACKET</code>, 서버 <code>Player_Socket</code>).</p>
+  <pre>struct PACKET {          // 서버: Player_Socket
+    uint8 Main;          // PROTOCOL_MAIN  (대분류)
+    uint8 Sub;           // PROTOCOLSUB_*  (소분류/명령)
+    uint8 Flag;          // DATA_FLAG : SENDING(0x01) / LISTEND(0x02)
+    char  Buffer[2048];  // 페이로드 (# = 필드, $ = 행 구분)
+};</pre>
+  <ul class="clean">
+    <li><b>Flag</b> — 목록 데이터를 나눠 보낼 때 <code>SENDING</code>으로 잇고 마지막에 <code>LISTEND</code>로 종료. 서버가 <code>BUFSIZE-100</code> 단위로 분할</li>
+    <li><b>구분자</b> — 필드 <code>#</code>, 행 <code>$</code>. 한글/특수문자는 URL 인코딩(언리얼 <code>UrlDecode</code> 호환)</li>
+    <li><b>버퍼</b> 2048 (<code>MAX_BUFFER</code>/<code>BUFSIZE</code>) · <b>포트</b> TCP 9000 (<code>SERVERPORT</code>)</li>
+  </ul>
+  <div class="callout danger"><b>⚠️ 매우 중요:</b> 서버는 수신 버퍼를 <code>(Player_Socket&amp;)buf</code>로 <b>직접 캐스팅</b>합니다. 클라이언트/서버의 구조체 정의(필드 순서·크기)와 페이로드 필드 순서가 <b>반드시 동일</b>해야 하며, 한쪽만 바꾸면 통신이 깨집니다.</div>
+
+  <h2>3.2 PROTOCOL_MAIN (대분류)</h2>
+  <table>
+    <tr><th>코드</th><th>이름</th><th>용도</th></tr>
+    <tr><td><code>0x01</code></td><td>LoginSetting</td><td>관리자 PIN 변경/검증, 재소자 로그인</td></tr>
+    <tr><td><code>0x02</code></td><td>InmateSetting</td><td>재소자 CRUD/검색</td></tr>
+    <tr><td><code>0x03</code></td><td>CodeSetting</td><td>코드(범죄/상황/상태) 관리</td></tr>
+    <tr><td><code>0x04</code></td><td>TreatmentSetting</td><td>치료 프로그램 마스터 + 검사 결과</td></tr>
+    <tr><td><code>0x05</code></td><td>ProgramSetting</td><td>회기별 진행(심박/영상번호/시선)</td></tr>
+    <tr><td><code>0x06</code></td><td>LogSetting</td><td>이벤트 로그</td></tr>
+    <tr><td><code>0x07</code></td><td>DefaultSetting</td><td>대시보드 통합 조회/세팅</td></tr>
+    <tr><td><code>0x98</code></td><td>ConnectClientSetting</td><td>접속 클라이언트 타입 등록</td></tr>
+    <tr><td><code>0x99</code></td><td>CMS_Controller</td><td>CMS→VR 원격 제어 (포워딩)</td></tr>
+  </table>
+
+  <h2>3.3 CMS_Controller (0x99) — 핵심 제어 명령</h2>
+  <p>CMS가 서버로 보내면 서버가 해당 VR 클라이언트로 포워딩합니다.</p>
+  <table>
+    <tr><th>Sub</th><th>이름</th><th>동작</th></tr>
+    <tr><td>0x01</td><td>Play</td><td>재생/재개</td></tr>
+    <tr><td>0x02</td><td>Stop</td><td>정지(튜토리얼 레벨로 복귀)</td></tr>
+    <tr><td>0x03</td><td>Skip</td><td>스텝 스킵</td></tr>
+    <tr><td>0x04</td><td>Reset</td><td>리셋</td></tr>
+    <tr><td>0x05</td><td>Start</td><td>훈련 시작(레벨 로드)</td></tr>
+    <tr><td>0x06</td><td>Pause</td><td>일시정지</td></tr>
+    <tr><td>0x07</td><td>HeadTracking</td><td>시선 추적 번호 전송(VR→서버)</td></tr>
+    <tr><td>0x08</td><td>Temp_NextRound</td><td>다음 라운드(임시)</td></tr>
+    <tr><td>0x80</td><td>SectionMovement</td><td>영상 구간(씬) 이동</td></tr>
+    <tr><td>0x90</td><td>TutoEnd</td><td>튜토리얼 종료</td></tr>
+    <tr><td>0x91</td><td>RoundEnd</td><td>회기 종료</td></tr>
+  </table>
+
+  <h2>3.4 주요 Sub 프로토콜</h2>
+  <div class="grid c2">
+    <div class="card"><h3 style="margin-top:0">LOGIN (0x01)</h3>
+      <table><tr><th>코드</th><th>이름</th></tr>
+        <tr><td>0x01</td><td>MANAGE_CHANGE_PW</td></tr>
+        <tr><td>0x02</td><td>MANAGE_CHECK_PW</td></tr>
+        <tr><td>0x03</td><td>INMATE_LOGIN_CHECK</td></tr>
+      </table>
+    </div>
+    <div class="card"><h3 style="margin-top:0">INMATE (0x02)</h3>
+      <table><tr><th>코드</th><th>이름</th></tr>
+        <tr><td>0x01</td><td>INMATE_ADD</td></tr>
+        <tr><td>0x02</td><td>INMATE_DELETE</td></tr>
+        <tr><td>0x03</td><td>INMATE_UPDATE</td></tr>
+        <tr><td>0x04</td><td>INMATE_SEARCH</td></tr>
+        <tr><td>0x05</td><td>INMATE_UPDATE_SEARCH</td></tr>
+      </table>
+    </div>
+    <div class="card"><h3 style="margin-top:0">PROGRAM_UPDATE_TYPE (0x05)</h3>
+      <table><tr><th>코드</th><th>의미</th></tr>
+        <tr><td>0x01</td><td>회기 종료 기본(시선 등)</td></tr>
+        <tr><td>0x02</td><td>회기 특이사항</td></tr>
+        <tr><td>0x03</td><td>회기 심박</td></tr>
+        <tr><td>0x04</td><td>심박+영상번호</td></tr>
+        <tr><td>0x05</td><td>영상번호 요청</td></tr>
+        <tr><td>0x06</td><td>심박 마킹</td></tr>
+      </table>
+    </div>
+    <div class="card"><h3 style="margin-top:0">TREATMENT_UPDATE_TYPE (0x04)</h3>
+      <table><tr><th>코드</th><th>이름</th></tr>
+        <tr><td>0x01</td><td>CONSENTTEST (동의서)</td></tr>
+        <tr><td>0x02</td><td>PRETEST (사전검사)</td></tr>
+        <tr><td>0x03</td><td>POSTTEST (사후검사)</td></tr>
+        <tr><td>0x04</td><td>LASTCHECK (최종+종료일)</td></tr>
+        <tr><td>0x05</td><td>STARTAT (시작일)</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <h2>3.5 단말 타입 (0x98과 함께)</h2>
+  <table>
+    <tr><th>코드</th><th>이름</th></tr>
+    <tr><td>0x01</td><td>MovieClientA (VR 단말 A)</td></tr>
+    <tr><td>0x02</td><td>MovieClientB (VR 단말 B)</td></tr>
+    <tr><td>0x03</td><td>CmsClientA (관리자 A)</td></tr>
+    <tr><td>0x04</td><td>CmsClientB (관리자 B)</td></tr>
+  </table>
+  <p class="muted">코드상 C/D 단말은 주석 처리됨 → 향후 확장 여지(확인필요).</p>
+
+  <h2>3.6 송수신 예시 (VR 클라이언트)</h2>
+  <table>
+    <tr><th>상황</th><th>함수 / 프로토콜</th><th>위치</th></tr>
+    <tr><td>접속 시 단말 등록</td><td><code>Send_DeviceType()</code> → 0x98</td><td class="path">GameManager.cpp:324</td></tr>
+    <tr><td>시선 추적 전송</td><td><code>Send_HeadTrackingNum()</code> → 0x99/0x07</td><td class="path">GameManager.cpp:415</td></tr>
+    <tr><td>회기 종료</td><td><code>Send_RoundEnd()</code> → 0x05/PROGRAM_UPDATE</td><td class="path">GameManager.cpp:439</td></tr>
+    <tr><td>CMS Start 수신</td><td><code>Fuc_RecvCmsControllerStart()</code> → 레벨명 조립</td><td class="path">GameManager.cpp:342</td></tr>
+  </table>
+
+  <div class="pager">
+    <a href="02-architecture.html"><div class="dir">← 이전</div><div class="t">02 · 시스템 아키텍처</div></a>
+    <a class="next" href="04-vr-client.html"><div class="dir">다음 →</div><div class="t">04 · VR 클라이언트</div></a>
+  </div>
+</main>
+</body>
+</html>

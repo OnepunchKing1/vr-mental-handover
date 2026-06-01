@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VR_Mental 인수인계서</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand">VR_Mental 인수인계서<small>법무부 재소자 VR 심리치료 시스템</small></div>
+  <div class="nav-group">
+    <div class="gl">시작</div>
+    <a class="nav active" href="index.html"><span class="n">★</span> 표지 · 한눈에 보기</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 1 · 큰 그림</div>
+    <a class="nav" href="01-overview.html"><span class="n">01</span> 시스템 개요</a>
+    <a class="nav" href="02-architecture.html"><span class="n">02</span> 시스템 아키텍처</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 2 · 구성요소</div>
+    <a class="nav" href="03-protocol.html"><span class="n">03</span> 네트워크 프로토콜</a>
+    <a class="nav" href="04-vr-client.html"><span class="n">04</span> VR 클라이언트</a>
+    <a class="nav" href="05-cms-client.html"><span class="n">05</span> CMS 클라이언트</a>
+    <a class="nav" href="06-server.html"><span class="n">06</span> 중앙 서버 &amp; DB</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 3 · 흐름 &amp; 운영</div>
+    <a class="nav" href="07-flow.html"><span class="n">07</span> 데이터 흐름 (E2E)</a>
+    <a class="nav" href="08-build-run.html"><span class="n">08</span> 빌드 · 실행 · 체크리스트</a>
+  </div>
+</aside>
+
+<main class="main">
+  <div class="hero">
+    <div class="kicker">Handover Document</div>
+    <h1>VR_Mental 프로젝트 인수인계서</h1>
+    <p class="lead">법무부(MOJ) 교정시설 재소자 대상 <b>VR 심리치료·교정 영상훈련 시스템</b>의 신규 인수자를 위한 안내서입니다.<br>
+    이 문서는 실제 소스 코드를 직접 읽고 검증한 내용을 기반으로 작성되었습니다.</p>
+    <div class="meta-row">
+      <div class="meta"><b>3개</b><span class="muted">독립 프로젝트</span></div>
+      <div class="meta"><b>UE 5.4</b><span class="muted">VR / CMS 클라이언트</span></div>
+      <div class="meta"><b>C++ / MySQL 8.0</b><span class="muted">중앙 서버</span></div>
+      <div class="meta"><b>Meta Quest</b><span class="muted">OpenXR / OculusXR</span></div>
+    </div>
+  </div>
+
+  <h2>한 줄 요약</h2>
+  <div class="card">
+    재소자는 <span class="tag vr">VR 클라이언트</span>로 범죄 상황 시나리오 영상을 보며 단계별 선택·피드백 훈련을 받고,
+    치료사/관리자는 <span class="tag cms">CMS 콘솔</span>에서 세션을 원격 제어·모니터링(심박 포함)하며,
+    <span class="tag srv">중앙 서버</span>가 모든 데이터를 MySQL로 관리하는 <b>3-티어 클라이언트/서버 구조</b>입니다.
+  </div>
+
+  <h2>3개 프로젝트 한눈에</h2>
+  <table>
+    <tr><th>프로젝트</th><th>경로</th><th>종류</th><th>역할</th></tr>
+    <tr><td><span class="tag vr">MojMovieClient</span></td><td class="path">MOJ/SexualViolence/MojMovieClient</td><td>UE 5.4 (VR)</td><td>재소자용 VR 영상훈련 클라이언트</td></tr>
+    <tr><td><span class="tag cms">MojCmsClient</span></td><td class="path">vrpsychotherapy/MojCmsClient</td><td>UE 5.4</td><td>치료사/관리자용 CMS 콘솔</td></tr>
+    <tr><td><span class="tag srv">MojServer</span></td><td class="path">MOJServer/MojServer</td><td>C++ (VS2022)</td><td>중앙 소켓 서버 + MySQL DB</td></tr>
+  </table>
+
+  <h2>시스템 개념도</h2>
+  <pre class="diagram">
+ [VR 헤드셋 / 재소자]              [관리자 PC / 치료사]
+   MojMovieClient                 MojCmsClient ──(UDP 7779)── 웨어러블 심박기기
+        │                              │
+        │ TCP 9000                     │ TCP 9000
+        ▼                              ▼
+              ┌──────────────────────────┐
+              │        MojServer         │  메시지 라우팅 + 비즈니스 로직
+              │     (TCP 소켓 서버)       │  CMS 제어(0x99) → VR로 포워딩
+              └────────────┬─────────────┘
+                           │ libmysql (3306)
+                           ▼
+                    ┌───────────────┐
+                    │  MySQL 8.0    │  [DB_NAME]
+                    └───────────────┘
+  </pre>
+
+  <h2>이 문서 사용법 (읽는 순서)</h2>
+  <div class="grid c2">
+    <a class="toc-card" href="01-overview.html"><div class="num">PART 1 · 01</div><div class="ti">시스템 개요</div><div class="ds">도메인, 목적, 대상 범죄유형, 기술 스택, 핵심 용어</div></a>
+    <a class="toc-card" href="02-architecture.html"><div class="num">PART 1 · 02</div><div class="ti">시스템 아키텍처</div><div class="ds">3-티어 구조, 클라이언트 공통 3스레드 네트워크 패턴</div></a>
+    <a class="toc-card" href="03-protocol.html"><div class="num">PART 2 · 03</div><div class="ti">네트워크 프로토콜</div><div class="ds">패킷 구조, Main/Sub 프로토콜 전체 표</div></a>
+    <a class="toc-card" href="04-vr-client.html"><div class="num">PART 2 · 04</div><div class="ti">VR 클라이언트</div><div class="ds">매니저 계층, StepActor 데이터 주도형 시스템</div></a>
+    <a class="toc-card" href="05-cms-client.html"><div class="num">PART 2 · 05</div><div class="ti">CMS 클라이언트</div><div class="ds">UGameManager, 심박 UDP, 위젯 카탈로그</div></a>
+    <a class="toc-card" href="06-server.html"><div class="num">PART 2 · 06</div><div class="ti">중앙 서버 &amp; DB</div><div class="ds">소켓/스레드 모델, 라우팅, MySQL 스키마</div></a>
+    <a class="toc-card" href="07-flow.html"><div class="num">PART 3 · 07</div><div class="ti">데이터 흐름 (E2E)</div><div class="ds">세션 1회 전체 시퀀스, 심박·평가 흐름</div></a>
+    <a class="toc-card" href="08-build-run.html"><div class="num">PART 3 · 08</div><div class="ti">빌드 · 실행 · 체크리스트</div><div class="ds">기동 순서, IP/포트, 실행 전 점검</div></a>
+  </div>
+
+  <div class="callout info" style="margin-top:24px">
+    <b>가장 먼저 볼 진입점 파일</b>
+    <table style="margin-top:8px">
+      <tr><th>프로젝트</th><th>진입점</th></tr>
+      <tr><td>VR 클라이언트</td><td class="path">Source/MojMovieClient/Private/Manager/GameManager.cpp → UGameManager::Init()</td></tr>
+      <tr><td>CMS 클라이언트</td><td class="path">Source/MojCmsClient/Public/Manager/GameManager.h → UGameManager</td></tr>
+      <tr><td>서버</td><td class="path">MOJServer/MojServer/MojServer/Main.cpp → main() / ProcessClient()</td></tr>
+    </table>
+  </div>
+
+  <div class="callout warn">
+    <b>⚠️ 꼭 기억할 점</b><br>
+    ① 게임 로직 상당수가 <b>블루프린트(BP)</b>에 구현되어 있어 C++만으로는 전체 흐름이 안 보입니다. <code>Content/DEV/BP/</code>를 함께 보세요.<br>
+    ② 클라이언트↔서버 통신은 <b>구조체 직접 캐스팅 + <code>#</code>/<code>$</code> 구분 문자열</b>이라 필드 순서가 곧 계약입니다. 양쪽을 함께 수정해야 합니다.<br>
+    ③ 서버 IP·DB 접속 정보가 코드/설정파일에 <b>하드코딩</b>되어 있어 환경 이전 시 수정이 필요합니다.
+  </div>
+
+  <div class="foot">
+    각 항목의 더 깊은 내용은 프로젝트별 <code>docs/</code> 폴더의 마크다운 문서를 참고하세요.<br>
+    최상위 개요: <span class="path">docs/</span> · VR: <span class="path">MOJ/SexualViolence/MojMovieClient/docs/</span> · CMS: <span class="path">vrpsychotherapy/MojCmsClient/docs/</span> · 서버: <span class="path">MOJServer/docs/</span>
+  </div>
+
+  <div class="pager">
+    <span></span>
+    <a class="next" href="01-overview.html"><div class="dir">다음 →</div><div class="t">01 · 시스템 개요</div></a>
+  </div>
+</main>
+</body>
+</html>

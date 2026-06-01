@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>01 · 시스템 개요 — VR_Mental 인수인계서</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand">VR_Mental 인수인계서<small>법무부 재소자 VR 심리치료 시스템</small></div>
+  <div class="nav-group">
+    <div class="gl">시작</div>
+    <a class="nav" href="index.html"><span class="n">★</span> 표지 · 한눈에 보기</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 1 · 큰 그림</div>
+    <a class="nav active" href="01-overview.html"><span class="n">01</span> 시스템 개요</a>
+    <a class="nav" href="02-architecture.html"><span class="n">02</span> 시스템 아키텍처</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 2 · 구성요소</div>
+    <a class="nav" href="03-protocol.html"><span class="n">03</span> 네트워크 프로토콜</a>
+    <a class="nav" href="04-vr-client.html"><span class="n">04</span> VR 클라이언트</a>
+    <a class="nav" href="05-cms-client.html"><span class="n">05</span> CMS 클라이언트</a>
+    <a class="nav" href="06-server.html"><span class="n">06</span> 중앙 서버 &amp; DB</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 3 · 흐름 &amp; 운영</div>
+    <a class="nav" href="07-flow.html"><span class="n">07</span> 데이터 흐름 (E2E)</a>
+    <a class="nav" href="08-build-run.html"><span class="n">08</span> 빌드 · 실행 · 체크리스트</a>
+  </div>
+</aside>
+
+<main class="main">
+  <div class="kicker">PART 1 · 01</div>
+  <h1>시스템 개요</h1>
+  <p class="lead">무엇을 하는 시스템이고, 누가 쓰며, 어떤 기술로 만들어졌는지.</p>
+
+  <h2>1.1 무엇을 하는 시스템인가</h2>
+  <div class="card">
+    <p>법무부(MOJ) 교정시설 <b>재소자 대상 VR 심리치료/교정 프로그램</b>입니다. 재소자가 VR 헤드셋을 착용하고
+    범죄 상황을 재현한 <b>시나리오 영상</b>을 보면서, 중간에 제시되는 선택지·감정선택·키워드 카드에 응답하고,
+    그 응답에 따라 피드백 영상/음성/텍스트를 받는 <b>단계(Step) 기반 인터랙티브 훈련</b>입니다.</p>
+    <p style="margin-bottom:0">치료사/관리자는 별도 CMS 콘솔에서 재소자 등록·관리, 회기 원격 제어(시작/일시정지/정지/구간이동),
+    <b>실시간 심박수 모니터링</b>, 사전/사후검사·만족도·동의서·특이사항 기록을 수행합니다.</p>
+  </div>
+
+  <h2>1.2 대상 범죄유형 (훈련 카테고리)</h2>
+  <p>레벨명과 데이터 분기의 기준이 됩니다. (<span class="path">GameManager.cpp:354</span> 분기)</p>
+  <table>
+    <tr><th>한글 범죄유형</th><th>레벨 접두어</th><th>상황 수</th></tr>
+    <tr><td>성폭력</td><td><code>LV_Sexual_</code></td><td>6 (One~Six)</td></tr>
+    <tr><td>가정폭력</td><td><code>LV_Homy_</code></td><td>4</td></tr>
+    <tr><td>스토킹</td><td><code>LV_Stoking_</code></td><td>4</td></tr>
+    <tr><td>아동학대</td><td><code>LV_Child_</code></td><td>4</td></tr>
+    <tr><td>마약</td><td><code>LV_Drug_</code></td><td>4</td></tr>
+  </table>
+  <div class="callout warn"><b>⚠️ 네이밍 함정:</b> <code>ENationType</code>이라는 열거형 이름은 "국가/언어"처럼 보이지만 실제로는 <b>범죄유형별 상황(Situation)</b>을 구분합니다. 일부 분기에서는 언어(KOR/ENG)로도 혼용되니 의미 해석에 주의하세요.</div>
+
+  <h2>1.3 엔진 / 기술 스택</h2>
+  <div class="grid c3">
+    <div class="card"><span class="tag vr">VR 클라이언트</span>
+      <ul class="clean">
+        <li>Unreal Engine 5.4</li>
+        <li>OpenXR + OculusXR (Meta Quest)</li>
+        <li>HandTracking / EyeTracker</li>
+        <li>MfMedia (영상 재생)</li>
+        <li>TCP 소켓 (서버 통신)</li>
+      </ul>
+    </div>
+    <div class="card"><span class="tag cms">CMS 클라이언트</span>
+      <ul class="clean">
+        <li>Unreal Engine 5.4 (UMG)</li>
+        <li>Windows 주력 (Android 설정 존재)</li>
+        <li>ElectraPlayer (영상)</li>
+        <li>TCP 소켓 + UDP(심박)</li>
+        <li>JSON / HTTP</li>
+      </ul>
+    </div>
+    <div class="card"><span class="tag srv">중앙 서버</span>
+      <ul class="clean">
+        <li>순수 C++ (Visual Studio 2022)</li>
+        <li>x64 / v143 toolset</li>
+        <li>WinSock2 (TCP)</li>
+        <li>MySQL 8.0 (libmysql)</li>
+        <li>Thread-Per-Connection</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>1.4 핵심 용어</h2>
+  <table>
+    <tr><th>용어</th><th>의미</th></tr>
+    <tr><td>Inmate / Student</td><td>재소자(교육생). CMS에서는 Student로도 표기</td></tr>
+    <tr><td>Step</td><td>VR 훈련의 한 단계. <code>AStepActor</code> 1개 = 1 Step</td></tr>
+    <tr><td>Round / Session</td><td>회기. 1~5회기로 구성</td></tr>
+    <tr><td>Section Movement</td><td>영상 구간(씬) 이동. CMS에서 특정 구간으로 점프</td></tr>
+    <tr><td>Tutorial(Tuto)</td><td>본 훈련 전 튜토리얼 레벨</td></tr>
+    <tr><td>HeartRate Mark</td><td>특정 시점 심박수에 서버가 마킹한 값</td></tr>
+    <tr><td>Eye Focus</td><td>시선 추적 기반 집중도(%)</td></tr>
+  </table>
+
+  <h2>1.5 저장소 정보 (확인필요)</h2>
+  <div class="callout info">
+    현재 작업 루트는 git 저장소가 아니며 프로젝트별로 관리되는 것으로 추정됩니다.<br>
+    CMS 프로젝트의 이전 문서에 원격 저장소 <span class="path">http://[internal-host]:8040/[internal-repo]</span> (branch <code>Server</code>)가 언급되어 있으나 <b>확인 필요</b>합니다. 나머지 두 프로젝트의 원격 저장소 위치는 확인되지 않았습니다.
+  </div>
+
+  <div class="pager">
+    <a href="index.html"><div class="dir">← 이전</div><div class="t">표지 · 한눈에 보기</div></a>
+    <a class="next" href="02-architecture.html"><div class="dir">다음 →</div><div class="t">02 · 시스템 아키텍처</div></a>
+  </div>
+</main>
+</body>
+</html>

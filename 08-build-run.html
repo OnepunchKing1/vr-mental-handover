@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>08 · 빌드 · 실행 · 체크리스트 — VR_Mental 인수인계서</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand">VR_Mental 인수인계서<small>법무부 재소자 VR 심리치료 시스템</small></div>
+  <div class="nav-group">
+    <div class="gl">시작</div>
+    <a class="nav" href="index.html"><span class="n">★</span> 표지 · 한눈에 보기</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 1 · 큰 그림</div>
+    <a class="nav" href="01-overview.html"><span class="n">01</span> 시스템 개요</a>
+    <a class="nav" href="02-architecture.html"><span class="n">02</span> 시스템 아키텍처</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 2 · 구성요소</div>
+    <a class="nav" href="03-protocol.html"><span class="n">03</span> 네트워크 프로토콜</a>
+    <a class="nav" href="04-vr-client.html"><span class="n">04</span> VR 클라이언트</a>
+    <a class="nav" href="05-cms-client.html"><span class="n">05</span> CMS 클라이언트</a>
+    <a class="nav" href="06-server.html"><span class="n">06</span> 중앙 서버 &amp; DB</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 3 · 흐름 &amp; 운영</div>
+    <a class="nav" href="07-flow.html"><span class="n">07</span> 데이터 흐름 (E2E)</a>
+    <a class="nav active" href="08-build-run.html"><span class="n">08</span> 빌드 · 실행 · 체크리스트</a>
+  </div>
+</aside>
+
+<main class="main">
+  <div class="kicker">PART 3 · 08</div>
+  <h1>빌드 · 실행 · 체크리스트</h1>
+  <p class="lead">실제로 띄워보려면 무엇을, 어떤 순서로 준비해야 하는가.</p>
+  <div class="callout info">아래 빌드 절차는 표준 UE5.4 / Visual Studio 워크플로 기준입니다. 프로젝트 고유 빌드 스크립트/CI는 발견되지 않았습니다(확인필요).</div>
+
+  <h2>8.1 권장 기동 순서</h2>
+  <ol class="steps">
+    <li><b>MySQL 8.0 기동</b> + <code>[DB_NAME]</code> 및 테이블 준비</li>
+    <li><b>MojServer 실행</b> (TCP 9000 listen, DB 연결)</li>
+    <li><b>MojCmsClient 실행</b> (관리자) → 로그인</li>
+    <li><b>MojMovieClient 실행</b> (VR 단말) → 접속(DEVICE_TYPE 등록)</li>
+    <li>CMS에서 재소자 선택 후 <b>콘텐츠 Start</b> → VR 단말에 레벨 로드</li>
+  </ol>
+
+  <h2>8.2 ① MojServer (C++ / VS2022)</h2>
+  <table>
+    <tr><th>항목</th><th>값</th></tr>
+    <tr><td>솔루션</td><td class="path">MOJServer/MojServer/MojServer.sln</td></tr>
+    <tr><td>플랫폼/툴셋</td><td>x64 / v143</td></tr>
+    <tr><td>MySQL include</td><td class="path">C:\Program Files\MySQL\MySQL Server 8.0\include</td></tr>
+    <tr><td>MySQL lib</td><td class="path">...\lib\libmysql.lib</td></tr>
+    <tr><td>리슨 포트</td><td>9000 (TCP, INADDR_ANY)</td></tr>
+    <tr><td>DB 접속</td><td class="path">DataPacket.h:26~30 ([DB_HOST] / [DB_USER] / **** / [DB_NAME])</td></tr>
+  </table>
+  <p class="muted">실행 시 <code>libmysql.dll</code> 동봉 필요(확인필요). DB 스키마 SQL은 리포지토리에 없음 → 운영 DB 별도 확보 필요.</p>
+
+  <h2>8.3 ② MojMovieClient (UE 5.4, VR)</h2>
+  <table>
+    <tr><th>항목</th><th>값</th></tr>
+    <tr><td>프로젝트</td><td class="path">MOJ/SexualViolence/MojMovieClient/MojMovieClient.uproject</td></tr>
+    <tr><td>시작맵</td><td><code>/Game/Level/InitLevel</code></td></tr>
+    <tr><td>GameInstance(BP)</td><td><code>/Game/DEV/BP/Manager/CBP_GameManager</code></td></tr>
+    <tr><td>VR</td><td><code>XrApi=OVRPluginOpenXR</code> (Meta Quest)</td></tr>
+    <tr><td>서버 IP 설정</td><td class="path">LoadFile/ServerIP.txt (1행 IP=[SERVER_IP], 2행 타입=MovieClientA)</td></tr>
+  </table>
+  <p class="muted"><code>UGameManager::FileLoadIP()</code>가 런타임에 읽음. <code>IsLocalGame=true</code>면 네트워크 초기화 건너뜀.</p>
+
+  <h2>8.4 ③ MojCmsClient (UE 5.4, 관리자)</h2>
+  <table>
+    <tr><th>항목</th><th>값</th></tr>
+    <tr><td>프로젝트</td><td class="path">vrpsychotherapy/MojCmsClient/MojCmsClient.uproject</td></tr>
+    <tr><td>시작맵</td><td><code>/Game/Level/LV_CMS</code></td></tr>
+    <tr><td>GameInstance(BP)</td><td><code>/Game/Dev/Manager/CBP_GameManager</code></td></tr>
+    <tr><td>서버 IP (파일)</td><td class="path">LoadFile/ServerIP.txt (1행=[SERVER_IP], 2행=CmsClientA, 3행=[WATCH_IP]?)</td></tr>
+    <tr><td>서버 IP (코드)</td><td class="path">GameManager.h:12 #define SERVERIP "[SERVER_IP]"</td></tr>
+    <tr><td>심박 UDP</td><td>WatchIP [WATCH_IP] · Listen 7779 · Send 7788</td></tr>
+  </table>
+  <div class="callout warn"><b>IP 불일치 주의:</b> 코드 하드코딩 <code>SERVERIP</code>와 <code>ServerIP.txt</code>가 공존합니다. 어느 쪽이 실제 사용되는지 <code>FileLoadIP()</code> 구현을 확인하세요. ServerIP.txt 3행([WATCH_IP])은 워치 IP로 추정(확인필요).</div>
+
+  <h2>8.5 네트워크 / 포트 요약</h2>
+  <table>
+    <tr><th>용도</th><th>포트</th><th>프로토콜</th></tr>
+    <tr><td>클라이언트 ↔ 서버</td><td>9000</td><td>TCP</td></tr>
+    <tr><td>서버 ↔ MySQL</td><td>3306</td><td>TCP</td></tr>
+    <tr><td>워치 → CMS (심박 수신)</td><td>7779</td><td>UDP</td></tr>
+    <tr><td>CMS → 워치 (명령)</td><td>7788</td><td>UDP</td></tr>
+  </table>
+
+  <h2>8.6 실행 전 체크리스트</h2>
+  <ul class="clean">
+    <li>MySQL 가동 + <code>[DB_NAME]</code> 및 테이블 존재</li>
+    <li><code>DataPacket.h</code>의 DB 접속 정보가 실제 환경과 일치 (현재 [DB_HOST])</li>
+    <li>각 클라이언트 <code>LoadFile/ServerIP.txt</code> 서버 IP = 서버 PC IP</li>
+    <li>방화벽에서 9000(TCP), 7779/7788(UDP) 허용</li>
+    <li>VR 단말: Meta Quest 연결 + OpenXR 런타임</li>
+    <li>CMS: 워치 IP(<code>HrUDPManager.WatchIP</code>)가 실제 기기와 일치</li>
+  </ul>
+
+  <h2>8.7 인수자 우선 확인 항목 (확인필요 모음)</h2>
+  <table>
+    <tr><th>항목</th><th>이유</th></tr>
+    <tr><td>DB 스키마 SQL 확보</td><td>리포지토리에 스키마 정의 파일 없음 → 운영 DB <code>SHOW CREATE TABLE</code></td></tr>
+    <tr><td>3개 프로젝트 git 원격</td><td>CMS만 원격(추정) 확인됨, 나머지 미확인</td></tr>
+    <tr><td>CMS 서버 IP 우선순위</td><td><code>#define</code> vs <code>ServerIP.txt</code></td></tr>
+    <tr><td>ServerIP.txt 3행 용도</td><td>워치 IP(TempWatchIP) 추정</td></tr>
+    <tr><td>BP 로직</td><td>StepActor/매니저 <code>*_Implementation</code>이 BP에 있음 → <code>Content/DEV/BP/</code> 확인</td></tr>
+    <tr><td>logdata 보존</td><td>최신 30건만 유지 → 백업 정책 필요 여부</td></tr>
+    <tr><td>SurveyPageWidget</td><td>거의 빈 클래스 — 설문 UI 미완성/BP 구현 여부</td></tr>
+  </table>
+
+  <div class="callout info">각 항목의 더 깊은 설명은 프로젝트별 <code>docs/</code> 폴더(마크다운)에 정리되어 있습니다.</div>
+
+  <div class="foot">VR_Mental 인수인계서 · 본 문서는 소스 코드 직접 검증 기반으로 작성되었으며, 코드만으로 단정할 수 없는 부분은 "확인필요"로 표기했습니다.</div>
+
+  <div class="pager">
+    <a href="07-flow.html"><div class="dir">← 이전</div><div class="t">07 · 데이터 흐름</div></a>
+    <a class="next" href="index.html"><div class="dir">처음으로 ↑</div><div class="t">표지 · 한눈에 보기</div></a>
+  </div>
+</main>
+</body>
+</html>

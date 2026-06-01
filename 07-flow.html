@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>07 · 데이터 흐름 — VR_Mental 인수인계서</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand">VR_Mental 인수인계서<small>법무부 재소자 VR 심리치료 시스템</small></div>
+  <div class="nav-group">
+    <div class="gl">시작</div>
+    <a class="nav" href="index.html"><span class="n">★</span> 표지 · 한눈에 보기</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 1 · 큰 그림</div>
+    <a class="nav" href="01-overview.html"><span class="n">01</span> 시스템 개요</a>
+    <a class="nav" href="02-architecture.html"><span class="n">02</span> 시스템 아키텍처</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 2 · 구성요소</div>
+    <a class="nav" href="03-protocol.html"><span class="n">03</span> 네트워크 프로토콜</a>
+    <a class="nav" href="04-vr-client.html"><span class="n">04</span> VR 클라이언트</a>
+    <a class="nav" href="05-cms-client.html"><span class="n">05</span> CMS 클라이언트</a>
+    <a class="nav" href="06-server.html"><span class="n">06</span> 중앙 서버 &amp; DB</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 3 · 흐름 &amp; 운영</div>
+    <a class="nav active" href="07-flow.html"><span class="n">07</span> 데이터 흐름 (E2E)</a>
+    <a class="nav" href="08-build-run.html"><span class="n">08</span> 빌드 · 실행 · 체크리스트</a>
+  </div>
+</aside>
+
+<main class="main">
+  <div class="kicker">PART 3 · 07</div>
+  <h1>데이터 흐름 (End-to-End)</h1>
+  <p class="lead">"한 명의 재소자가 한 회기를 진행한다" — 3개 시스템 사이를 오가는 데이터를 따라가 봅니다.</p>
+
+  <h2>7.1 세션 1회 전체 시퀀스</h2>
+  <pre class="diagram">
+[관리자/CMS]                 [서버]                  [재소자/VR]
+   │                          │                          │
+1  로그인(PIN) ─0x01/0x02──►  PW검증(DB) ──결과──►        │
+2  재소자 검색 ─0x02/0x04──►  inmate 조회 ──목록──►        │
+   │                          │                          │
+3  콘텐츠 시작                 │                          │
+   Send_CmsControllerStart ─0x99/0x05─► 포워딩 ─0x99/0x05─► Fuc_RecvCmsControllerStart
+   (재소자#범죄유형#VR유형#회차)                            └─ 레벨명 조립 → 레벨 오픈
+   │                          │                          │
+4  Play/Pause/Stop ─0x99/01,06,02─► 포워딩 ──────────►  StepManager 제어
+   SectionMove     ─0x99/0x80──────► 포워딩 ──────────►  MyStepSectionMovement
+   │                          │                          │
+5  (진행 중)                   │      ◄─0x99/0x07─ 시선 HeadTracking
+   │                          │      ◄─0x05/0x03  심박/영상번호
+6  실시간 심박 ◄─UDP 7779─ 웨어러블 기기 (서버 경유 X)
+   HeartRateGraph 갱신         │                          │
+   │                          │                          │
+7  회기 종료      ◄─0x99/0x91 RoundEnd / 0x05 UPDATE_DEFAULT ── Send_RoundEnd
+   점수/특이사항 ─0x04/0x05─► treatment/program UPDATE(DB)
+  </pre>
+
+  <h2>7.2 VR 내부 — Step 진행</h2>
+  <pre class="diagram">레벨 로드 → StepManager::Init() (CMS 델리게이트 바인딩 + stepActors[i].Init)
+훈련 시작 → StepStart() → stepActors[StepCount++]->MyStep(this)   (BP 구현)
+   각 StepActor(BP):
+     데이터 읽기(TextID/ButtonTextID/MovieType)
+     → GameMode->Call_SetNarrText / Call_ChangeMovieScene / Call_InmateSelectButton
+     → 사용자 선택 → 피드백 영상/음성 → StepManager->CallNextStep()
+StepCount == stepActors.Num() → 회기 종료 → NextRoundActor → Send_RoundEnd</pre>
+  <ul class="clean">
+    <li>구간이동은 <b>스텝 인덱스 점프</b>로 구현: <code>StepCount = SectionMovementStepCount[num]</code></li>
+    <li><code>SectionMovementStepCount</code>가 비어 있으면 구간이동은 즉시 무시됨</li>
+  </ul>
+
+  <h2>7.3 심박 데이터 흐름</h2>
+  <p>심박은 <b>서버를 거치지 않고</b> CMS가 워치로부터 UDP로 직접 수신합니다.</p>
+  <pre class="diagram">워치 ──UDP(JSON {"type":"hr","bpm":N,"ts":N})──► AHrUDPManager(7779)
+  → ParseHeartRateJson → OnHeartRateReceived.Broadcast(BPM, ts)
+  → StudentSessionMonitorWidget : HeartRateGraph(최근 30점) + FHeartRateLog 누적
+  → (선택) Send_SessionHeartRateSchedule / LogOnce 로 서버에도 저장
+서버 심박 마킹: OnServerHeartRateMarkReceived / Fuc_RecvHeartRateMark</pre>
+
+  <h2>7.4 평가/관리 데이터 (CMS → 서버 → DB)</h2>
+  <table>
+    <tr><th>항목</th><th>CMS 함수</th><th>프로토콜</th></tr>
+    <tr><td>동의서</td><td>Send_ConsentAgreed</td><td>Treatment/CONSENTTEST</td></tr>
+    <tr><td>사전검사</td><td>Send_PreTestUpdate (+Drug)</td><td>Treatment/PRETEST</td></tr>
+    <tr><td>사후검사</td><td>Send_PostTestUpdate (+Drug)</td><td>Treatment/POSTTEST</td></tr>
+    <tr><td>만족도</td><td>Send_SatisfactionUpdate</td><td>Treatment</td></tr>
+    <tr><td>회기 특이사항</td><td>Send_SessionNoteUpdate</td><td>Program/REMARKS</td></tr>
+    <tr><td>재소자 등록/수정/삭제</td><td>Send_StudentRegister/Update/Delete</td><td>Inmate</td></tr>
+  </table>
+
+  <h2>7.5 데이터 관련 코드 컨벤션 주의</h2>
+  <div class="callout warn">
+    <ul class="clean" style="margin:0">
+      <li><b>ENationType 오용</b> — "국가"가 아니라 범죄유형별 상황 식별자(일부는 언어로 혼용)</li>
+      <li><b>텍스트/사운드 ID</b> — 앞 2글자 잘라(<code>RightChop(2)</code>) 숫자 인덱스로 변환, 초과 시 문자열 일치 폴백</li>
+      <li><b>문자열 프로토콜</b> — JSON이 아닌 <code>#</code>/<code>$</code> 구분 문자열이라 <b>필드 순서가 곧 계약</b>. 서버/클라 동시 수정 필수</li>
+    </ul>
+  </div>
+
+  <div class="pager">
+    <a href="06-server.html"><div class="dir">← 이전</div><div class="t">06 · 중앙 서버 &amp; DB</div></a>
+    <a class="next" href="08-build-run.html"><div class="dir">다음 →</div><div class="t">08 · 빌드 · 실행 · 체크리스트</div></a>
+  </div>
+</main>
+</body>
+</html>

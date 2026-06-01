@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>06 · 중앙 서버 &amp; DB — VR_Mental 인수인계서</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand">VR_Mental 인수인계서<small>법무부 재소자 VR 심리치료 시스템</small></div>
+  <div class="nav-group">
+    <div class="gl">시작</div>
+    <a class="nav" href="index.html"><span class="n">★</span> 표지 · 한눈에 보기</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 1 · 큰 그림</div>
+    <a class="nav" href="01-overview.html"><span class="n">01</span> 시스템 개요</a>
+    <a class="nav" href="02-architecture.html"><span class="n">02</span> 시스템 아키텍처</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 2 · 구성요소</div>
+    <a class="nav" href="03-protocol.html"><span class="n">03</span> 네트워크 프로토콜</a>
+    <a class="nav" href="04-vr-client.html"><span class="n">04</span> VR 클라이언트</a>
+    <a class="nav" href="05-cms-client.html"><span class="n">05</span> CMS 클라이언트</a>
+    <a class="nav active" href="06-server.html"><span class="n">06</span> 중앙 서버 &amp; DB</a>
+  </div>
+  <div class="nav-group">
+    <div class="gl">PART 3 · 흐름 &amp; 운영</div>
+    <a class="nav" href="07-flow.html"><span class="n">07</span> 데이터 흐름 (E2E)</a>
+    <a class="nav" href="08-build-run.html"><span class="n">08</span> 빌드 · 실행 · 체크리스트</a>
+  </div>
+</aside>
+
+<main class="main">
+  <div class="kicker">PART 2 · 06 · <span class="tag srv">MojServer</span></div>
+  <h1>중앙 서버 &amp; DB</h1>
+  <p class="lead">C++ 소켓 서버 + MySQL. <span class="path">MOJServer/MojServer/MojServer/</span> (Main.cpp, DataPacket.h, ProcessDB.h)</p>
+
+  <h2>6.1 소켓 / 스레드 모델</h2>
+  <pre class="diagram">main()
+ ├─ WSAStartup, ProcessDB.Init()  (MySQL 연결)
+ ├─ socket/bind/listen (0.0.0.0 : 9000, BUFSIZE 2048)
+ └─ while(accept) → CreateThread(ProcessClient, client_sock)   ← 연결당 1 스레드
+
+ProcessClient(스레드):
+ while(recv > 0) {
+   Player_Socket recv = (Player_Socket&)buf;   // 버퍼 직접 캐스팅
+   switch(recv.Main) { 0x01 Login / 0x02 Inmate / ... / 0x99 CMS포워딩 }
+ }</pre>
+  <ul class="clean">
+    <li>접속 관리: <code>map&lt;SOCKET, SocketInfo*&gt; SocketInfoList</code></li>
+    <li>동기화: <code>CRITICAL_SECTION</code></li>
+    <li>송신 <code>SendMsg</code>: 단건은 그대로, 목록은 <code>BUFSIZE-100</code> 단위 분할(Flag SENDING/LISTEND)</li>
+    <li>한글 처리: CP949↔UTF-8 변환 + URL 인코딩(언리얼 호환), <code>split_by_delim</code>(#/$)</li>
+  </ul>
+  <div class="callout info"><b>Thread-Per-Connection</b> 모델 — 교정시설 내 소수 단말을 가정한 폐쇄망 구조. 대규모 동시접속에는 부적합합니다.</div>
+
+  <h2>6.2 프로토콜 → 핸들러 매핑</h2>
+  <table>
+    <tr><th>Main</th><th>핸들러(Main.cpp)</th><th>처리</th></tr>
+    <tr><td>0x01 Login</td><td>ProcessLoginSetting</td><td>관리자 PW 검증/변경, 재소자 로그인</td></tr>
+    <tr><td>0x02 Inmate</td><td>ProcessInmateSetting</td><td>재소자 ADD/DELETE/UPDATE/SEARCH</td></tr>
+    <tr><td>0x04 Treatment</td><td>ProcessTreatmentProgram</td><td>치료 마스터 + 동의/사전/사후/최종/시작일</td></tr>
+    <tr><td>0x05 Program</td><td>ProcessProgramProgress</td><td>회기별 심박/영상번호/시선/특이사항</td></tr>
+    <tr><td>0x06 Log</td><td>ProcessLogProgress</td><td>logdata 추가/검색 + 최적화</td></tr>
+    <tr><td>0x07 Default</td><td>ProcessDashBoardSetting</td><td>대시보드 통합 조회</td></tr>
+    <tr><td>0x99 CMS</td><td>ProcessCmsController</td><td>CMS→VR 단말 명령 <b>포워딩</b> (DB 작업 아님)</td></tr>
+  </table>
+
+  <h2>6.3 DB 접속 정보</h2>
+  <pre>// DataPacket.h:26~30
+//#define DB_HOST "[DB_HOST]"   // 운영 IP로 추정(주석)
+#define DB_HOST "[DB_HOST]"
+#define DB_USER "[DB_USER]"
+#define DB_PASS "****"
+#define DB_NAME "[DB_NAME]"      // 포트 3306</pre>
+  <p>연결: <code>ProcessDB::Init()</code> → <code>mysql_real_connect(... 3306 ...)</code>, 문자셋 utf8mb4.</p>
+
+  <h2>6.4 테이블 (사용처 기반 · 확인필요)</h2>
+  <table>
+    <tr><th>테이블</th><th>용도</th><th>주요 컬럼(추정)</th></tr>
+    <tr><td><code>inmate</code></td><td>재소자 기본정보</td><td>ID, PRISONER_NUMBER, INMATE_NAME, BIRTH, CRIME_CODE, STATUS_CODE</td></tr>
+    <tr><td><code>treatmentprograss</code></td><td>치료 진행</td><td>INMATE_ID, CONSENT/PRE/POST_TEST, LAST_CHECK, START/END_AT, PROGRAM_STATUS_CODE</td></tr>
+    <tr><td><code>programprogress</code></td><td>회차별 진행</td><td>INMATE_ID, PLAY_ROUND, AVERAGE/MAX_HEART_RATE, EYE_FOCUS, REMARKS</td></tr>
+    <tr><td><code>treatmentprogram</code></td><td>치료 마스터</td><td>CRIME_TYPE_CODE, SITUATION_CODE, SESSION_NUMBER, TITLE</td></tr>
+    <tr><td><code>code</code></td><td>코드 테이블</td><td>CATEGORY, CODE_KEY, CODE_VALUE, CODE_DESCRIPTION</td></tr>
+    <tr><td><code>logdata</code></td><td>이벤트 로그</td><td>PROGRAM_PROGRESS_ID, HEART_RATE, LOG_EVENT</td></tr>
+  </table>
+  <div class="callout warn"><b>스키마 SQL 파일이 리포지토리에 없습니다.</b> 컬럼명은 쿼리 사용처에서 역추적한 것이므로 실제 운영 DB의 <code>SHOW CREATE TABLE</code>로 확정하세요.</div>
+
+  <h2>6.5 ProcessDB 쿼리 헬퍼 (ProcessDB.h)</h2>
+  <ul class="clean">
+    <li>조회 <code>SearchData(...)</code> 다수 오버로드, 카운트 <code>SearchDataToCount</code>, 조인 <code>JoinSearchData</code></li>
+    <li>갱신 <code>UpdateData</code>, 삽입 <code>InsertData</code>, 삭제 <code>DeleteData/DeleteTable</code></li>
+    <li>테이블 복제 <code>CreateNewTable</code>(<code>like</code>), 컬럼 조회 <code>TableColumnNames</code></li>
+    <li><code>LogDataOptimization()</code> — <b>logdata는 최신 30건만 유지</b>, 나머지 DELETE</li>
+    <li><code>IsSafeIdent()</code> 식별자 검증(영숫자/언더스코어), <code>InsertInmateByCodeName()</code>는 prepared statement 사용</li>
+  </ul>
+  <div class="callout danger"><b>장기 로그 보존 주의:</b> <code>logdata</code>는 조회 때마다 최신 30건만 남기므로, 감사/보존이 필요하면 별도 백업이 필요합니다.</div>
+
+  <div class="pager">
+    <a href="05-cms-client.html"><div class="dir">← 이전</div><div class="t">05 · CMS 클라이언트</div></a>
+    <a class="next" href="07-flow.html"><div class="dir">다음 →</div><div class="t">07 · 데이터 흐름</div></a>
+  </div>
+</main>
+</body>
+</html>
